@@ -274,7 +274,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _assignFocused(FolderEntry folder) {
     final image = _focused;
     if (image == null) return;
+    _file(image, folder);
+  }
+
+  /// Queues [image] for [folder] and brings the next unfiled image up.
+  void _file(ImageEntry image, FolderEntry folder) {
     setState(() => _plan = _plan.assign(image.path, folder.path));
+    (_stripKey.currentState as FilmstripState?)?.advanceFrom(image);
   }
 
   @override
@@ -331,8 +337,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             favorites: _favoriteEntries,
             rootName: _root == null ? null : baseName(_root!),
             plan: _plan,
-            onDrop: (image, folder) =>
-                setState(() => _plan = _plan.assign(image.path, folder.path)),
+            onDrop: _file,
             onOpen: _openFolder,
             onAssignFocused: _focused == null ? null : _assignFocused,
             onCreate: _createFolder,

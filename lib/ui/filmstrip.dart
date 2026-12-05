@@ -127,6 +127,37 @@ class FilmstripState extends State<Filmstrip> {
     }
   }
 
+  /// Slides on from [image] to the next card that has no folder yet, so
+  /// filing one image brings up the next without a swipe. Stays put when
+  /// everything after it is already filed.
+  ///
+  /// Runs after the frame so it sees the plan that includes the assignment
+  /// just made.
+  void advanceFrom(ImageEntry image) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_controller.hasClients) return;
+      final images = widget.images;
+      final from = images.indexWhere((i) => i.path == image.path);
+      if (from < 0) return;
+      for (var i = from + 1; i < images.length; i++) {
+        if (widget.plan.destinationOf(images[i].path) != null) continue;
+        if (MediaQuery.disableAnimationsOf(context)) {
+          _controller.jumpToPage(i);
+        } else {
+          _controller.animateToPage(
+            i,
+            duration: const Duration(milliseconds: 320),
+            curve: const Cubic(0.2, 0, 0, 1),
+          );
+        }
+        return;
+      }
+    });
+    // A post-frame callback waits for a frame; ask for one rather than rely
+    // on the caller's setState having scheduled it.
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   @override
   void dispose() {
     _controller.dispose();
