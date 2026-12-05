@@ -24,7 +24,13 @@ class Filmstrip extends StatefulWidget {
     required this.onDragStarted,
     required this.onDragEnded,
     required this.onFocusedChanged,
+    this.axis = Axis.horizontal,
   });
+
+  /// Which way the strip scrolls. Horizontal above the folders on a phone;
+  /// vertical down the side of a landscape tablet, with the folders beside it.
+  /// A card is always dragged off across the other axis, toward the folders.
+  final Axis axis;
 
   final List<ImageEntry> images;
   final SortPlan plan;
@@ -50,8 +56,9 @@ class Filmstrip extends StatefulWidget {
 class FilmstripState extends State<Filmstrip> {
   static const _viewportFraction = 0.56;
 
-  late final PageController _controller =
-      PageController(viewportFraction: _viewportFraction);
+  late final PageController _controller = PageController(
+    viewportFraction: _viewportFraction,
+  );
 
   /// Mirrors the controller's page so the scale maths has a value before the
   /// first layout, when `controller.page` is still null.
@@ -132,11 +139,32 @@ class FilmstripState extends State<Filmstrip> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final cardWidth = constraints.maxWidth * _viewportFraction - 16;
-        final cardHeight = constraints.maxHeight - 12;
+        final horizontal = widget.axis == Axis.horizontal;
+        // Along the strip a card gets its page; across it, the full depth --
+        // but never more than 1.3x the other side, or a wide tablet strip
+        // turns every meme into a letterbox.
+        final double cardWidth;
+        final double cardHeight;
+        if (horizontal) {
+          cardHeight = constraints.maxHeight - 12;
+          cardWidth = math.min(
+            constraints.maxWidth * _viewportFraction - 16,
+            cardHeight * 1.3,
+          );
+        } else {
+          cardHeight = constraints.maxHeight * _viewportFraction - 16;
+          // Square at most: down the side of a landscape screen the strip is
+          // wider than a page is tall, and a wide card crops a meme's caption.
+          cardWidth = math.min(constraints.maxWidth - 24, cardHeight);
+        }
+        // Decode at the size actually drawn, so a tablet's big cards stay sharp
+        // and a phone's small ones stay cheap.
+        final dpr = MediaQuery.devicePixelRatioOf(context);
+        final cacheWidth = (cardWidth * dpr).round().clamp(360, 1440);
 
         return PageView.builder(
           controller: _controller,
+          scrollDirection: widget.axis,
           itemCount: widget.images.length,
           padEnds: true,
           itemBuilder: (context, index) {
@@ -155,12 +183,16 @@ class FilmstripState extends State<Filmstrip> {
                     image: widget.images[index],
                     width: cardWidth,
                     height: cardHeight,
+                    cacheWidth: cacheWidth,
+                    dragAxis: horizontal ? Axis.vertical : Axis.horizontal,
                     // The feedback must match what's actually on screen: the
                     // default drag anchor positions it from the original
                     // child's size, so a mismatch makes the card jump out
                     // from under the finger as well as look wrong.
                     dragScale: scale,
-                    assignedTo: widget.plan.destinationOf(widget.images[index].path),
+                    assignedTo: widget.plan.destinationOf(
+                      widget.images[index].path,
+                    ),
                     folderLabels: widget.folderLabels,
                     onUnassign: () => widget.onUnassign(widget.images[index]),
                     onDragStarted: widget.onDragStarted,
@@ -181,6 +213,8 @@ class _ImageCard extends StatelessWidget {
     required this.image,
     required this.width,
     required this.height,
+    required this.cacheWidth,
+    required this.dragAxis,
     required this.dragScale,
     required this.assignedTo,
     required this.folderLabels,
@@ -192,6 +226,8 @@ class _ImageCard extends StatelessWidget {
   final ImageEntry image;
   final double width;
   final double height;
+  final int cacheWidth;
+  final Axis dragAxis;
   final double dragScale;
   final String? assignedTo;
   final Map<String, String> folderLabels;
@@ -206,13 +242,15 @@ class _ImageCard extends StatelessWidget {
       image: image,
       width: width,
       height: height,
+      cacheWidth: cacheWidth,
       borderColor: assignedTo != null ? scheme.primary : Colors.white12,
     );
 
     return Draggable<ImageEntry>(
       data: image,
-      // Compete only for vertical drags; horizontal ones belong to the strip.
-      affinity: Axis.vertical,
+      // Compete only for drags across the strip; along it belongs to the
+      // PageView.
+      affinity: dragAxis,
       dragAnchorStrategy: pointerDragAnchorStrategy,
       onDragStarted: onDragStarted,
       onDragEnd: (_) => onDragEnded(),
@@ -232,6 +270,7 @@ class _ImageCard extends StatelessWidget {
               image: image,
               width: width,
               height: height,
+              cacheWidth: cacheWidth,
               borderColor: scheme.primary,
             ),
           ),
@@ -265,12 +304,14 @@ class _Thumbnail extends StatelessWidget {
     required this.image,
     required this.width,
     required this.height,
+    required this.cacheWidth,
     required this.borderColor,
   });
 
   final ImageEntry image;
   final double width;
   final double height;
+  final int cacheWidth;
   final Color borderColor;
 
   @override
@@ -289,7 +330,7 @@ class _Thumbnail extends StatelessWidget {
         fit: BoxFit.cover,
         // Decoded at display size, not full resolution — a folder of 12MP
         // photos will exhaust the image cache and OOM the app otherwise.
-        cacheWidth: 720,
+        cacheWidth: cacheWidth,
         filterQuality: FilterQuality.medium,
         gaplessPlayback: true,
         errorBuilder: (context, _, _) => const Center(
@@ -352,8 +393,7 @@ class _EmptyStrip extends StatelessWidget {
         children: [
           Icon(Icons.check_circle_outline, size: 40, color: Colors.white24),
           SizedBox(height: 8),
-          Text('Nothing left to sort',
-              style: TextStyle(color: Colors.white38)),
+          Text('Nothing left to sort', style: TextStyle(color: Colors.white38)),
         ],
       ),
     );

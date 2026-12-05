@@ -39,6 +39,8 @@ class ImageStore {
     return Library(root: root, images: library.images, folders: counted);
   }
 
+  Future<bool> folderExists(String path) => Directory(path).exists();
+
   /// How many images sit directly in [path]. Errors count as zero rather than
   /// propagating — an unreadable folder is still a legitimate drop target.
   Future<int> countImages(String path) async {

@@ -1,7 +1,21 @@
-# Mememaid
+<p align="center">
+  <img src="docs/icon.png" width="112" alt="Mememaid icon">
+</p>
+
+<h1 align="center">Mememaid</h1>
 
 Sort a folder of images into its own subfolders, by dragging them off a
 filmstrip and dropping them on a folder tile.
+
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/screenshots/home.png" width="240" alt="A folder to sort, with two favourites"><br><sub>A folder to sort, with two favourites</sub></td>
+    <td align="center"><img src="docs/screenshots/tablet.png" width="316" alt="On a tablet"><br><sub>On a tablet</sub></td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2"><img src="docs/screenshots/tablet-landscape.png" width="560" alt="On a tablet in landscape"><br><sub>In landscape, the strip runs down the side</sub></td>
+  </tr>
+</table>
 
 Point it at a folder. The loose images in that folder fill the carousel across
 the top; its subfolders become the grid below. Drag an image down onto a
@@ -9,14 +23,25 @@ folder to queue it, keep going, then hit **Apply** and everything moves at
 once.
 
 Nothing moves until Apply. Until then a queued image keeps a badge naming its
-destination — tap the badge, or tap the folder tile, to take it back out.
+destination — tap the badge, or long-press the folder tile, to take it back out.
+Tapping a folder tile files the image in the middle of the strip.
+
+**Favourites** show above the folder grid whichever folder you are sorting, so
+a folder that lives somewhere else (a "Reactions" folder you file into from
+everywhere) is always one drop away. Long-press any folder tile to add or
+remove it, or use the star in the top bar to pick any folder on the device.
+
+On a tablet the folder grid grows more columns rather than bigger tiles. In
+landscape the strip runs down the left and you drag images sideways onto the
+folders.
 
 ## How it works
 
 - **Drag down, swipe sideways.** The filmstrip scrolls horizontally and the
   drag goes vertically, so each card's `Draggable` carries
   `affinity: Axis.vertical` and competes only for vertical drags. Without
-  that, the two gesture recognisers fight and the strip won't scroll.
+  that, the two gesture recognisers fight and the strip won't scroll. In the
+  landscape layout both axes swap.
 - **Collisions rename, never overwrite.** If `cat.jpg` is already in the
   destination, the incoming one lands as `cat (1).jpg`. Two source files that
   share a basename in the same batch get distinct names too, and the match is
@@ -114,3 +139,13 @@ Obtainium reports as *"Could not find a suitable release"*).
 Two things break an existing Obtainium entry: renaming the app in a way that
 changes the `applicationId` (Android treats that as a different app, not an
 update), and changing the tag format.
+
+## Screenshots
+
+The screenshots are the real widgets, rendered headlessly with made-up sample data, so they never show anyone's own files. To make them again:
+
+```sh
+flutter test tool/screenshots/
+```
+
+They are written to `docs/screenshots/` at full size, then shrunk for the README (e.g. `magick f.png -resize 540x f.png`). The normal `flutter test` and CI never run them, because they live in `tool/`, not `test/`. There is a phone, a portrait tablet (800 × 1280 dp) and a landscape tablet; the tablet ones are shrunk to 720 and 1280 px wide.

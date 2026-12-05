@@ -10,6 +10,8 @@ class FolderGrid extends StatelessWidget {
   const FolderGrid({
     super.key,
     required this.folders,
+    this.favorites = const [],
+    this.rootName,
     required this.plan,
     required this.onDrop,
     required this.onOpen,
@@ -17,12 +19,24 @@ class FolderGrid extends StatelessWidget {
     required this.onCreate,
   });
 
+  /// Subfolders of the folder being sorted.
   final List<FolderEntry> folders;
+
+  /// Favourite folders, shown first whichever folder is open. They can live
+  /// anywhere on the device. A favourite that is also a subfolder belongs here
+  /// and not in [folders], so it is never on screen twice.
+  final List<FolderEntry> favorites;
+
+  /// The folder being sorted, for the heading over [folders]. Headings only
+  /// appear when there are favourites to tell apart from it.
+  final String? rootName;
+
   final SortPlan plan;
   final void Function(ImageEntry image, FolderEntry folder) onDrop;
 
-  /// Long-pressing a tile that has images queued opens the queue so they can be
-  /// taken back out — the only way to undo a misdrop you've scrolled past.
+  /// Long-pressing a tile opens its sheet: the queue, so images can be taken
+  /// back out (the only way to undo a misdrop you've scrolled past), and the
+  /// favourite toggle.
   ///
   /// Was the tap, until tapping became the way to file the focused image. Of
   /// the two, filing is the one done hundreds of times in a sitting and opening
@@ -37,30 +51,100 @@ class FolderGrid extends StatelessWidget {
 
   final VoidCallback onCreate;
 
-  @override
-  Widget build(BuildContext context) {
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-      itemCount: folders.length + 1,
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
+  /// Tiles stay about thumb-sized however wide the screen is: three across on
+  /// a phone, and more columns rather than bigger tiles on a tablet.
+  static SliverGridDelegate _delegate(double width) =>
+      SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: width >= 600 ? 168 : 150,
         crossAxisSpacing: 12,
         mainAxisSpacing: 12,
         childAspectRatio: 0.92,
-      ),
-      itemBuilder: (context, index) {
-        if (index == folders.length) return _NewFolderTile(onTap: onCreate);
-        final folder = folders[index];
-        return _FolderTile(
-          folder: folder,
-          queued: plan.imagesFor(folder.path),
-          onDrop: (image) => onDrop(image, folder),
-          onTap: onAssignFocused == null
-              ? null
-              : () => onAssignFocused!(folder),
-          onLongPress: () => onOpen(folder),
+      );
+
+  Widget _tile(FolderEntry folder, {required bool favorite}) => _FolderTile(
+    folder: folder,
+    favorite: favorite,
+    queued: plan.imagesFor(folder.path),
+    onDrop: (image) => onDrop(image, folder),
+    onTap: onAssignFocused == null ? null : () => onAssignFocused!(folder),
+    onLongPress: () => onOpen(folder),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final delegate = _delegate(constraints.maxWidth);
+        final headings = favorites.isNotEmpty;
+        return CustomScrollView(
+          slivers: [
+            if (headings) ...[
+              const _Heading(icon: Icons.star_rounded, label: 'Favourites'),
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                sliver: SliverGrid.builder(
+                  gridDelegate: delegate,
+                  itemCount: favorites.length,
+                  itemBuilder: (context, i) =>
+                      _tile(favorites[i], favorite: true),
+                ),
+              ),
+              _Heading(
+                icon: Icons.folder_outlined,
+                label: rootName == null ? 'Here' : 'In $rootName',
+              ),
+            ],
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(16, headings ? 0 : 4, 16, 12),
+              sliver: SliverGrid.builder(
+                gridDelegate: delegate,
+                itemCount: folders.length + 1,
+                itemBuilder: (context, index) {
+                  if (index == folders.length) {
+                    return _NewFolderTile(onTap: onCreate);
+                  }
+                  return _tile(folders[index], favorite: false);
+                },
+              ),
+            ),
+          ],
         );
       },
+    );
+  }
+}
+
+class _Heading extends StatelessWidget {
+  const _Heading({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return SliverToBoxAdapter(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 6, 20, 8),
+        child: Row(
+          children: [
+            Icon(icon, size: 14, color: Colors.white38),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  letterSpacing: 0.4,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white38,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -68,6 +152,7 @@ class FolderGrid extends StatelessWidget {
 class _FolderTile extends StatelessWidget {
   const _FolderTile({
     required this.folder,
+    required this.favorite,
     required this.queued,
     required this.onDrop,
     required this.onTap,
@@ -75,8 +160,10 @@ class _FolderTile extends StatelessWidget {
   });
 
   final FolderEntry folder;
+  final bool favorite;
   final List<String> queued;
   final ValueChanged<ImageEntry> onDrop;
+
   /// Null when there is nothing focused to file.
   final VoidCallback? onTap;
 
@@ -105,7 +192,9 @@ class _FolderTile extends StatelessWidget {
               border: Border.all(
                 color: hovering
                     ? scheme.primary
-                    : (queued.isNotEmpty ? scheme.primary.withValues(alpha: 0.5) : Colors.white10),
+                    : (queued.isNotEmpty
+                          ? scheme.primary.withValues(alpha: 0.5)
+                          : Colors.white10),
                 width: hovering ? 2.5 : 1.5,
               ),
             ),
@@ -115,45 +204,64 @@ class _FolderTile extends StatelessWidget {
               child: InkWell(
                 onTap: onTap,
                 onLongPress: onLongPress,
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        child: queued.isEmpty
-                            ? Icon(
-                                Icons.folder_outlined,
-                                size: 34,
-                                color: hovering ? scheme.primary : Colors.white24,
-                              )
-                            : _QueuedStack(paths: queued),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        folder.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
+                child: Stack(
+                  children: [
+                    if (favorite)
+                      const Positioned(
+                        top: 6,
+                        right: 6,
+                        child: Icon(
+                          Icons.star_rounded,
+                          size: 16,
+                          color: Color(0xFFFFC857),
                         ),
                       ),
-                      Text(
-                        queued.isEmpty
-                            ? '${folder.imageCount}'
-                            : '${folder.imageCount} +${queued.length}',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: queued.isEmpty ? Colors.white38 : scheme.primary,
-                          fontWeight:
-                              queued.isEmpty ? FontWeight.normal : FontWeight.w700,
-                        ),
+                    Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            child: queued.isEmpty
+                                ? Icon(
+                                    Icons.folder_outlined,
+                                    size: 34,
+                                    color: hovering
+                                        ? scheme.primary
+                                        : Colors.white24,
+                                  )
+                                : _QueuedStack(paths: queued),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            folder.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            queued.isEmpty
+                                ? '${folder.imageCount}'
+                                : '${folder.imageCount} +${queued.length}',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: queued.isEmpty
+                                  ? Colors.white38
+                                  : scheme.primary,
+                              fontWeight: queued.isEmpty
+                                  ? FontWeight.normal
+                                  : FontWeight.w700,
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -228,11 +336,16 @@ class _NewFolderTile extends StatelessWidget {
           child: const Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.create_new_folder_outlined,
-                  size: 28, color: Colors.white38),
+              Icon(
+                Icons.create_new_folder_outlined,
+                size: 28,
+                color: Colors.white38,
+              ),
               SizedBox(height: 6),
-              Text('New folder',
-                  style: TextStyle(fontSize: 11, color: Colors.white38)),
+              Text(
+                'New folder',
+                style: TextStyle(fontSize: 11, color: Colors.white38),
+              ),
             ],
           ),
         ),

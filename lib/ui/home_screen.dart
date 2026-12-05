@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../data/favorite_folders.dart';
 import '../data/image_store.dart';
 import '../data/recent_roots.dart';
 import '../data/storage_access.dart';
@@ -19,6 +20,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _store = ImageStore();
   final _access = StorageAccess();
   final _recents = RecentRoots();
+  final _favoriteStore = FavoriteFolders();
+
+  /// Keeps the strip's place when a rotation moves it between the phone
+  /// layout and the side-by-side one.
+  final _stripKey = GlobalKey();
 
   bool? _granted;
   bool _askedForAccess = false;
@@ -30,6 +36,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// The image the filmstrip has centred, which a tap on a folder files.
   ImageEntry? _focused;
   List<String> _recentRoots = const [];
+
+  /// Favourite folder paths, in the order they were added.
+  List<String> _favorites = const [];
+
+  /// The favourites as tiles, with their image counts. Leaves out the folder
+  /// being sorted (filing an image into the folder it is already in would
+  /// only rename it) and any favourite that no longer exists.
+  List<FolderEntry> _favoriteEntries = const [];
 
   bool _scanning = false;
   bool _applying = false;
@@ -61,10 +75,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _bootstrap() async {
     final granted = await _access.isGranted();
     final recents = await _recents.load();
+    final favorites = await _favoriteStore.load();
     if (!mounted) return;
     setState(() {
       _granted = granted;
       _recentRoots = recents;
+      _favorites = favorites;
     });
     if (granted && recents.isNotEmpty) await _setRoot(recents.first);
   }
@@ -94,12 +110,58 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
     final library = await _store.scan(root);
     final recents = await _recents.remember(root);
+    final favorites = await _countFavorites(root);
     if (!mounted) return;
     setState(() {
       _library = library;
       _recentRoots = recents;
+      _favoriteEntries = favorites;
       _scanning = false;
     });
+  }
+
+  Future<List<FolderEntry>> _countFavorites(String? root) async {
+    final entries = <FolderEntry>[];
+    for (final path in _favorites) {
+      if (path == root || !await _store.folderExists(path)) continue;
+      entries.add(
+        FolderEntry(path: path, imageCount: await _store.countImages(path)),
+      );
+    }
+    return entries;
+  }
+
+  Future<void> _setFavorite(String path, bool favorite) async {
+    if (favorite &&
+        !_favorites.contains(path) &&
+        FavoriteFolders.isFull(_favorites)) {
+      _toast(
+        'You can have up to ${FavoriteFolders.max} favourites. Remove one first.',
+      );
+      return;
+    }
+    final updated = favorite
+        ? await _favoriteStore.add(path)
+        : await _favoriteStore.remove(path);
+    _favorites = updated;
+    final entries = await _countFavorites(_root);
+    if (!mounted) return;
+    setState(() => _favoriteEntries = entries);
+    _toast(
+      favorite
+          ? '${baseName(path)} added to favourites'
+          : '${baseName(path)} removed from favourites',
+    );
+  }
+
+  Future<void> _addFavorite() async {
+    final picked = await FolderBrowser.show(
+      context,
+      _store,
+      start: _root,
+      actionLabel: (name) => 'Add "$name" to favourites',
+    );
+    if (picked != null) await _setFavorite(picked, true);
   }
 
   Future<void> _rescan() async {
@@ -107,9 +169,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (root == null) return;
     setState(() => _scanning = true);
     final library = await _store.scan(root);
+    final favorites = await _countFavorites(root);
     if (!mounted) return;
     setState(() {
       _library = library;
+      _favoriteEntries = favorites;
       // Anything that's moved away is no longer assignable.
       _plan = _plan.retaining(library.images.map((i) => i.path).toSet());
       _scanning = false;
@@ -117,8 +181,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _pickRoot() async {
-    final picked =
-        await FolderBrowser.show(context, _store, start: _root);
+    final picked = await FolderBrowser.show(context, _store, start: _root);
     if (picked != null) await _setRoot(picked);
   }
 
@@ -143,8 +206,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (library == null || _plan.isEmpty || _applying) return;
     setState(() => _applying = true);
 
-    final existing =
-        await _store.existingNames(_plan.assignments.values.toSet());
+    final existing = await _store.existingNames(
+      _plan.assignments.values.toSet(),
+    );
     final moves = _plan.buildMoves(existing);
     final result = await _store.apply(moves);
 
@@ -165,23 +229,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(message),
-        backgroundColor: error ? Theme.of(context).colorScheme.error : null,
-      ));
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          backgroundColor: error ? Theme.of(context).colorScheme.error : null,
+        ),
+      );
   }
 
-  void _openQueue(FolderEntry folder) {
+  void _openFolder(FolderEntry folder) {
     final queued = _plan.imagesFor(folder.path);
-    if (queued.isEmpty) {
-      _toast('${folder.name} holds ${folder.imageCount} images');
-      return;
-    }
+    final favorite = _favorites.contains(folder.path);
     showModalBottomSheet<void>(
       context: context,
-      builder: (context) => _QueueSheet(
+      builder: (context) => _FolderSheet(
         folder: folder,
         queued: queued,
+        favorite: favorite,
+        onToggleFavorite: () {
+          Navigator.of(context).pop();
+          _setFavorite(folder.path, !favorite);
+        },
         onRemove: (path) {
           setState(() => _plan = _plan.unassign(path));
           Navigator.of(context).pop();
@@ -223,10 +291,91 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
 
     final library = _library;
-    final media = MediaQuery.of(context);
-    // The strip gets about a third of the height — big enough to judge an
-    // image by, small enough to leave two rows of folders reachable by thumb.
-    final stripHeight = (media.size.height * 0.32).clamp(180.0, 300.0);
+    final size = MediaQuery.sizeOf(context);
+    // A landscape tablet (or a phone turned sideways) puts the strip down the
+    // left and the folders beside it; stacked, the strip would be a thin
+    // ribbon and the grid a couple of rows.
+    final wide = size.width >= 840 && size.width > size.height;
+
+    final local = [
+      for (final f in library?.folders ?? const <FolderEntry>[])
+        if (!_favorites.contains(f.path)) f,
+    ];
+
+    Widget strip() => Filmstrip(
+      key: _stripKey,
+      axis: wide ? Axis.vertical : Axis.horizontal,
+      images: library?.images ?? const [],
+      plan: _plan,
+      folderLabels: {
+        for (final f in library?.folders ?? const <FolderEntry>[])
+          f.path: f.name,
+        for (final f in _favoriteEntries) f.path: f.name,
+      },
+      onUnassign: (image) => setState(() => _plan = _plan.unassign(image.path)),
+      onDragStarted: () => setState(() => _dragging = true),
+      onDragEnded: () => setState(() => _dragging = false),
+      onFocusedChanged: (image) => setState(() => _focused = image),
+    );
+
+    Widget caption() => _StripCaption(
+      remaining: library?.images.length ?? 0,
+      queued: _plan.length,
+      dragging: _dragging,
+    );
+
+    Widget grid() => local.isEmpty && _favoriteEntries.isEmpty
+        ? _NoFolders(onCreate: _createFolder)
+        : FolderGrid(
+            folders: local,
+            favorites: _favoriteEntries,
+            rootName: _root == null ? null : baseName(_root!),
+            plan: _plan,
+            onDrop: (image, folder) =>
+                setState(() => _plan = _plan.assign(image.path, folder.path)),
+            onOpen: _openFolder,
+            onAssignFocused: _focused == null ? null : _assignFocused,
+            onCreate: _createFolder,
+          );
+
+    Widget apply() =>
+        _ApplyBar(count: _plan.length, busy: _applying, onApply: _apply);
+
+    Widget body() {
+      if (wide) {
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(width: size.width * 0.4, child: strip()),
+            Expanded(
+              child: Column(
+                children: [
+                  caption(),
+                  Expanded(child: grid()),
+                  apply(),
+                ],
+              ),
+            ),
+          ],
+        );
+      }
+      // The strip gets about a third of the height: big enough to judge an
+      // image by, small enough to leave two rows of folders reachable by
+      // thumb. A tablet has room for a bigger strip and still plenty of rows.
+      final tablet = size.width >= 600;
+      final stripHeight = (size.height * (tablet ? 0.4 : 0.32)).clamp(
+        180.0,
+        tablet ? 560.0 : 300.0,
+      );
+      return Column(
+        children: [
+          SizedBox(height: stripHeight, child: strip()),
+          caption(),
+          Expanded(child: grid()),
+          apply(),
+        ],
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -259,6 +408,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ],
             ),
           IconButton(
+            icon: const Icon(Icons.star_outline_rounded),
+            tooltip: 'Add a favourite folder',
+            onPressed: _addFavorite,
+          ),
+          IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'Rescan',
             onPressed: _scanning ? null : _rescan,
@@ -275,52 +429,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         child: _root == null
             ? _StartPrompt(onPick: _pickRoot)
             : _scanning && library == null
-                ? const Center(child: CircularProgressIndicator())
-                : Column(
-                    children: [
-                      SizedBox(
-                        height: stripHeight,
-                        child: Filmstrip(
-                          images: library?.images ?? const [],
-                          plan: _plan,
-                          folderLabels: {
-                            for (final f in library?.folders ?? const <FolderEntry>[])
-                              f.path: f.name,
-                          },
-                          onUnassign: (image) =>
-                              setState(() => _plan = _plan.unassign(image.path)),
-                          onDragStarted: () => setState(() => _dragging = true),
-                          onDragEnded: () => setState(() => _dragging = false),
-                          onFocusedChanged: (image) =>
-                              setState(() => _focused = image),
-                        ),
-                      ),
-                      _StripCaption(
-                        remaining: library?.images.length ?? 0,
-                        queued: _plan.length,
-                        dragging: _dragging,
-                      ),
-                      Expanded(
-                        child: (library?.folders.isEmpty ?? true)
-                            ? _NoFolders(onCreate: _createFolder)
-                            : FolderGrid(
-                                folders: library!.folders,
-                                plan: _plan,
-                                onDrop: (image, folder) => setState(
-                                    () => _plan = _plan.assign(image.path, folder.path)),
-                                onOpen: _openQueue,
-                                onAssignFocused:
-                                    _focused == null ? null : _assignFocused,
-                                onCreate: _createFolder,
-                              ),
-                      ),
-                      _ApplyBar(
-                        count: _plan.length,
-                        busy: _applying,
-                        onApply: _apply,
-                      ),
-                    ],
-                  ),
+            ? const Center(child: CircularProgressIndicator())
+            : body(),
       ),
     );
   }
@@ -345,13 +455,15 @@ class _StripCaption extends StatelessWidget {
     final text = dragging
         ? 'Drop it on a folder'
         : remaining == 0
-            ? 'All sorted'
-            : '$remaining to sort${queued > 0 ? '  ·  $queued queued' : ''}';
+        ? 'All sorted'
+        : '$remaining to sort${queued > 0 ? '  ·  $queued queued' : ''}';
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: AnimatedDefaultTextStyle(
         duration: const Duration(milliseconds: 150),
-        style: TextStyle(
+        // Built on the theme's text style rather than a bare TextStyle, which
+        // would drop the theme's font family.
+        style: Theme.of(context).textTheme.bodySmall!.copyWith(
           fontSize: 12,
           letterSpacing: 0.4,
           fontWeight: dragging ? FontWeight.w700 : FontWeight.w500,
@@ -377,29 +489,38 @@ class _ApplyBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final enabled = count > 0 && !busy;
+    // On a tablet a full-width pill reads as a banner, not a button.
     return SafeArea(
       top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-        child: FilledButton(
-          onPressed: enabled ? onApply : null,
-          style: FilledButton.styleFrom(
-            minimumSize: const Size.fromHeight(54),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(999),
+      child: Center(
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            child: FilledButton(
+              onPressed: enabled ? onApply : null,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(54),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+              child: busy
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Text(
+                      count == 0 ? 'Apply' : 'Apply  ·  move $count',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
             ),
           ),
-          child: busy
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : Text(
-                  count == 0 ? 'Apply' : 'Apply  ·  move $count',
-                  style: const TextStyle(
-                      fontSize: 16, fontWeight: FontWeight.w700),
-                ),
         ),
       ),
     );
@@ -417,11 +538,16 @@ class _StartPrompt extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.photo_library_outlined,
-              size: 56, color: Colors.white24),
+          const Icon(
+            Icons.photo_library_outlined,
+            size: 56,
+            color: Colors.white24,
+          ),
           const SizedBox(height: 16),
-          const Text('Pick a folder of images to sort',
-              style: TextStyle(color: Colors.white60)),
+          const Text(
+            'Pick a folder of images to sort',
+            style: TextStyle(color: Colors.white60),
+          ),
           const SizedBox(height: 20),
           FilledButton.icon(
             onPressed: onPick,
@@ -506,16 +632,22 @@ class _NewFolderDialogState extends State<_NewFolderDialog> {
   }
 }
 
-class _QueueSheet extends StatelessWidget {
-  const _QueueSheet({
+/// What a long-press on a folder opens: the favourite toggle, and whatever is
+/// queued for it, so a misdrop can be taken back out.
+class _FolderSheet extends StatelessWidget {
+  const _FolderSheet({
     required this.folder,
     required this.queued,
+    required this.favorite,
+    required this.onToggleFavorite,
     required this.onRemove,
     required this.onClear,
   });
 
   final FolderEntry folder;
   final List<String> queued;
+  final bool favorite;
+  final VoidCallback onToggleFavorite;
   final ValueChanged<String> onRemove;
   final VoidCallback onClear;
 
@@ -526,33 +658,58 @@ class _QueueSheet extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           ListTile(
-            title: Text(folder.name,
-                style: const TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: Text('${queued.length} queued'),
-            trailing: TextButton(
-              onPressed: onClear,
-              child: const Text('Clear all'),
+            title: Text(
+              folder.name,
+              style: const TextStyle(fontWeight: FontWeight.w700),
             ),
-          ),
-          const Divider(height: 1),
-          Flexible(
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                for (final path in queued)
-                  ListTile(
-                    dense: true,
-                    leading: const Icon(Icons.image_outlined, size: 20),
-                    title: Text(baseName(path),
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.close, size: 18),
-                      onPressed: () => onRemove(path),
-                    ),
+            subtitle: Text(
+              '${folder.imageCount} images'
+              '${queued.isEmpty ? '' : '  ·  ${queued.length} queued'}',
+            ),
+            trailing: queued.isEmpty
+                ? null
+                : TextButton(
+                    onPressed: onClear,
+                    child: const Text('Clear all'),
                   ),
-              ],
-            ),
           ),
+          ListTile(
+            leading: Icon(
+              favorite ? Icons.star_rounded : Icons.star_outline_rounded,
+              color: favorite ? const Color(0xFFFFC857) : null,
+            ),
+            title: Text(
+              favorite ? 'Remove from favourites' : 'Add to favourites',
+            ),
+            subtitle: favorite
+                ? null
+                : const Text('Show it whichever folder you are sorting'),
+            onTap: onToggleFavorite,
+          ),
+          if (queued.isNotEmpty) ...[
+            const Divider(height: 1),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final path in queued)
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.image_outlined, size: 20),
+                      title: Text(
+                        baseName(path),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.close, size: 18),
+                        onPressed: () => onRemove(path),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );

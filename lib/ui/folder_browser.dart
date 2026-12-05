@@ -12,16 +12,29 @@ import '../model/sort_plan.dart';
 /// `Directory.list` can't, and it keeps one more native plugin (and its Android
 /// build regressions) out of the project.
 class FolderBrowser extends StatefulWidget {
-  const FolderBrowser({super.key, required this.store, this.start});
+  const FolderBrowser({
+    super.key,
+    required this.store,
+    this.start,
+    this.actionLabel,
+  });
 
   final ImageStore store;
   final String? start;
 
-  static Future<String?> show(BuildContext context, ImageStore store,
-      {String? start}) {
+  /// The pick button's label for a folder name. Defaults to `Sort "<name>"`.
+  final String Function(String name)? actionLabel;
+
+  static Future<String?> show(
+    BuildContext context,
+    ImageStore store, {
+    String? start,
+    String Function(String name)? actionLabel,
+  }) {
     return Navigator.of(context).push<String>(
       MaterialPageRoute(
-        builder: (_) => FolderBrowser(store: store, start: start),
+        builder: (_) =>
+            FolderBrowser(store: store, start: start, actionLabel: actionLabel),
       ),
     );
   }
@@ -109,12 +122,16 @@ class _FolderBrowserState extends State<FolderBrowser> {
                 if (!_canGoUp)
                   for (final volume in _volumes.where((v) => v != _path))
                     ListTile(
-                      leading: Icon(volume == _internal
-                          ? Icons.smartphone_outlined
-                          : Icons.sd_card_outlined),
-                      title: Text(volume == _internal
-                          ? 'Internal storage'
-                          : baseName(volume)),
+                      leading: Icon(
+                        volume == _internal
+                            ? Icons.smartphone_outlined
+                            : Icons.sd_card_outlined,
+                      ),
+                      title: Text(
+                        volume == _internal
+                            ? 'Internal storage'
+                            : baseName(volume),
+                      ),
                       subtitle: const Text('Other storage'),
                       trailing: const Icon(Icons.chevron_right, size: 18),
                       onTap: () => _open(volume),
@@ -122,8 +139,10 @@ class _FolderBrowserState extends State<FolderBrowser> {
                 if (_children.isEmpty)
                   const Padding(
                     padding: EdgeInsets.all(24),
-                    child: Text('No subfolders here.',
-                        style: TextStyle(color: Colors.white38)),
+                    child: Text(
+                      'No subfolders here.',
+                      style: TextStyle(color: Colors.white38),
+                    ),
                   ),
                 for (final child in _children)
                   ListTile(
@@ -140,7 +159,10 @@ class _FolderBrowserState extends State<FolderBrowser> {
           child: FilledButton.icon(
             onPressed: () => Navigator.of(context).pop(_path),
             icon: const Icon(Icons.check),
-            label: Text('Sort "${baseName(_path)}"'),
+            label: Text(
+              widget.actionLabel?.call(baseName(_path)) ??
+                  'Sort "${baseName(_path)}"',
+            ),
             style: FilledButton.styleFrom(
               minimumSize: const Size.fromHeight(52),
             ),
